@@ -1,0 +1,54 @@
+# Checks that the engine builds in the three Docker environments (free on a public repo)
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# A new push on the same branch cancels the run still going
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [arch, release, windows]
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - uses: docker/setup-buildx-action@v4
+
+      # Layers are cached in GitHub's Actions cache: the image only rebuilds when its Dockerfile changes.
+      # Never push the windows image to a public registry, it contains Microsoft's SDK.
+      - name: Build image
+        uses: docker/build-push-action@v7
+        with:
+          context: docker
+          file: docker/${{ matrix.target }}.Dockerfile
+          tags: raphengine2-build:${{ matrix.target }}
+          load: true
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+
+      # Fetched dependencies and their objects survive between runs
+      - name: Restore build tree
+        uses: actions/cache@v6
+        with:
+          path: build/docker-${{ matrix.target }}
+          key: engine-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: engine-${{ matrix.target }}-
+
+      - name: Build
+        run: bash docker/build.sh ${{ matrix.target }}

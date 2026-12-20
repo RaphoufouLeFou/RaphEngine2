@@ -10,6 +10,18 @@ include(CMakePackageConfigHelpers)
 include(FetchContent)
 
 option(RAPHENGINE2_ENABLE_ASAN "Build RaphEngine2 with AddressSanitizer" OFF)
+option(RAPHENGINE2_STATIC "Static engine, pinned static dependencies and static C++ runtime (release builds)" OFF)
+
+# Release builds: everything is fetched at a pinned version and linked statically
+if(RAPHENGINE2_STATIC)
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+    set(RAPHENGINE2_LIB_TYPE STATIC)
+    if(WIN32 AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
+        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endif()
+else()
+    set(RAPHENGINE2_LIB_TYPE SHARED)
+endif()
 
 file(GLOB RaphEngine2_SRC
      "src/*.cpp"
@@ -37,7 +49,7 @@ set(IMGUI_BACKEND_SRC
 
 list(APPEND RaphEngine2_SRC ${IMGUI_CORE_SRC} ${IMGUI_BACKEND_SRC})
 
-add_library(RaphEngine2 SHARED ${RaphEngine2_SRC})
+add_library(RaphEngine2 ${RAPHENGINE2_LIB_TYPE} ${RaphEngine2_SRC})
 
 target_compile_definitions(RaphEngine2
     PRIVATE
@@ -51,10 +63,20 @@ set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
 
 if(WIN32)
     target_compile_options(RaphEngine2 PRIVATE /W4 /permissive- /wd4251 /arch:AVX2)
+    # windows.h (chunk.cpp) defines min/max macros that break std::min and glm::min
+    target_compile_definitions(RaphEngine2 PRIVATE NOMINMAX)
 elseif(ANDROID)
     target_compile_options(RaphEngine2 PRIVATE -pedantic -fPIC -O3)
 else()
     target_compile_options(RaphEngine2 PRIVATE -Wall -Wextra -Werror -pedantic -fPIC -mavx2 -mfma -O3 -g)
+endif()
+
+# The consumer links the C++ runtime statically too, so the game has no libstdc++ dependency
+if(RAPHENGINE2_STATIC)
+    target_compile_definitions(RaphEngine2 PUBLIC RAPHENGINE_STATIC)
+    if(NOT WIN32)
+        target_link_options(RaphEngine2 INTERFACE -static-libstdc++ -static-libgcc)
+    endif()
 endif()
 
 
@@ -80,7 +102,38 @@ set_target_properties(RaphEngine2 PROPERTIES
 # dependencies
 # ========================
 
-if(NOT WIN32)
+# Version resources of glew (Latin-1 text) and assimp ("\xA9" escape) are rejected by llvm-rc,
+# and resources inside a static library never reach the game anyway
+function(raphengine2_drop_static_rc target)
+    if(NOT WIN32)
+        return()
+    endif()
+    get_target_property(_type ${target} TYPE)
+    if(_type STREQUAL "STATIC_LIBRARY")
+        get_target_property(_sources ${target} SOURCES)
+        list(FILTER _sources EXCLUDE REGEX "\\.rc$")
+        set_target_properties(${target} PROPERTIES SOURCES "${_sources}")
+    endif()
+endfunction()
+
+# TBB: tbb::parallel_for is used directly (terrain, texture baking), on every platform
+if(RAPHENGINE2_STATIC)
+    set(TBB_TEST OFF CACHE BOOL "" FORCE)
+    set(TBB_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(TBB_STRICT OFF CACHE BOOL "" FORCE)
+    set(TBB_INSTALL OFF CACHE BOOL "" FORCE)
+    set(TBBMALLOC_BUILD OFF CACHE BOOL "" FORCE)
+    set(TBB_DISABLE_HWLOC_AUTOMATIC_SEARCH ON CACHE BOOL "" FORCE)
+
+    FetchContent_Declare(
+        tbb
+        GIT_REPOSITORY https://github.com/uxlfoundation/oneTBB.git
+        GIT_TAG v2023.1.0
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(tbb)
+    target_link_libraries(RaphEngine2 PUBLIC TBB::tbb)
+elseif(NOT WIN32)
     find_package(TBB REQUIRED)
     target_link_libraries(RaphEngine2 PUBLIC TBB::tbb)
 endif()
@@ -94,7 +147,9 @@ target_include_directories(RaphEngine2
 )
 
 # glm
-find_package(glm QUIET)
+if(NOT RAPHENGINE2_STATIC)
+    find_package(glm QUIET)
+endif()
 
 if(NOT glm_FOUND)
     FetchContent_Declare(
@@ -125,7 +180,9 @@ if(UNIX AND NOT APPLE)
 endif()
 
 # nlohmann json
-find_package(nlohmann_json QUIET)
+if(NOT RAPHENGINE2_STATIC)
+    find_package(nlohmann_json QUIET)
+endif()
 
 if(nlohmann_json_FOUND)
     target_link_libraries(RaphEngine2 PUBLIC nlohmann_json::nlohmann_json)
@@ -147,6 +204,10 @@ endif()
 # GLEW
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+if(RAPHENGINE2_STATIC)
+    set(glew-cmake_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+endif()
+
 FetchContent_Declare(
     glew
     GIT_REPOSITORY https://github.com/Perlmint/glew-cmake.git
@@ -154,38 +215,74 @@ FetchContent_Declare(
     #    PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch-glew-getstring.cmake
 )
 
-add_compile_definitions(GLEW_EGL)
+# EGL only exists on Linux/Android
+if(NOT WIN32)
+    add_compile_definitions(GLEW_EGL)
+endif()
 FetchContent_MakeAvailable(glew)
 
+raphengine2_drop_static_rc(libglew_static)
+
 target_link_libraries(RaphEngine2 PRIVATE libglew_static)
-target_link_libraries(RaphEngine2 PRIVATE EGL)
+if(NOT WIN32)
+    target_link_libraries(RaphEngine2 PRIVATE EGL)
+endif()
 
 # GLFW
-find_package(glfw3 QUIET)
+if(NOT RAPHENGINE2_STATIC)
+    find_package(glfw3 QUIET)
+endif()
 
 if(NOT glfw3_FOUND)
 	set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 	set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 	set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 
+	if(RAPHENGINE2_STATIC)
+		set(_glfw_tag 3.4)
+		set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
+
+		# Wayland backend only when the build image has its headers and scanner
+		if(NOT WIN32)
+			find_program(_wayland_scanner wayland-scanner)
+			find_package(PkgConfig QUIET)
+			if(PkgConfig_FOUND)
+				pkg_check_modules(_wayland QUIET wayland-client wayland-cursor wayland-egl xkbcommon)
+			endif()
+			if(NOT _wayland_scanner OR NOT _wayland_FOUND)
+				message(STATUS "GLFW: Wayland backend disabled (headers or wayland-scanner missing)")
+				set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
+			endif()
+		endif()
+	else()
+		set(_glfw_tag 3.3.9)
+	endif()
+
 	FetchContent_Declare(
 		glfw3
 		GIT_REPOSITORY https://github.com/glfw/glfw.git
-		GIT_TAG 3.3.9
+		GIT_TAG ${_glfw_tag}
 	)
-	
-	set(_real_system_name "${CMAKE_SYSTEM_NAME}")
-	set(CMAKE_SYSTEM_NAME "Linux")
-	FetchContent_MakeAvailable(glfw3)
-	set(CMAKE_SYSTEM_NAME "${_real_system_name}")
-	unset(_real_system_name)
+
+	# Termux reports Android and GLFW needs to be told it's Linux, never on Windows
+	if(WIN32)
+		FetchContent_MakeAvailable(glfw3)
+	else()
+		set(_real_system_name "${CMAKE_SYSTEM_NAME}")
+		set(CMAKE_SYSTEM_NAME "Linux")
+		FetchContent_MakeAvailable(glfw3)
+		set(CMAKE_SYSTEM_NAME "${_real_system_name}")
+		unset(_real_system_name)
+	endif()
 
 endif()
 
 target_link_libraries(RaphEngine2 PRIVATE glfw)
 
 # freetype
-find_package(Freetype QUIET)
+if(NOT RAPHENGINE2_STATIC)
+    find_package(Freetype QUIET)
+endif()
 
 if(NOT Freetype_FOUND)
 
@@ -194,7 +291,7 @@ if(NOT Freetype_FOUND)
     set(FT_DISABLE_PNG ON CACHE BOOL "" FORCE)
     set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
     set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
-    
+
     FetchContent_Declare(
         freetype
         GIT_REPOSITORY https://github.com/freetype/freetype.git
@@ -250,7 +347,7 @@ target_compile_definitions(RaphEngine2 PRIVATE
 FetchContent_Declare(
     stb_image
     GIT_REPOSITORY https://github.com/nothings/stb.git
-    GIT_TAG master
+    GIT_TAG 21866938dc8288aec83f31bb02e655a0d3847cd7
 )
 
 FetchContent_MakeAvailable(stb_image)
@@ -258,18 +355,31 @@ FetchContent_MakeAvailable(stb_image)
 target_include_directories(RaphEngine2 PRIVATE ${stb_image_SOURCE_DIR})
 
 # assimp
-find_package(assimp QUIET)
+if(NOT RAPHENGINE2_STATIC)
+    find_package(assimp QUIET)
+endif()
 
 if(NOT assimp_FOUND)
-	    set(ASSIMP_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
+    set(ASSIMP_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
 
-	        FetchContent_Declare(
-			        assimp
-				        GIT_REPOSITORY https://github.com/assimp/assimp.git
-					        GIT_TAG v5.2.5
-						    )
-						        FetchContent_MakeAvailable(assimp)
-						endif()
+    if(RAPHENGINE2_STATIC)
+        set(_assimp_tag v6.0.5)
+        set(ASSIMP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+        set(ASSIMP_BUILD_ASSIMP_TOOLS OFF CACHE BOOL "" FORCE)
+        set(ASSIMP_INSTALL OFF CACHE BOOL "" FORCE)
+        set(ASSIMP_BUILD_ZLIB ON CACHE BOOL "" FORCE)
+    else()
+        set(_assimp_tag v5.2.5)
+    endif()
+
+    FetchContent_Declare(
+        assimp
+        GIT_REPOSITORY https://github.com/assimp/assimp.git
+        GIT_TAG ${_assimp_tag}
+    )
+    FetchContent_MakeAvailable(assimp)
+    raphengine2_drop_static_rc(assimp)
+endif()
 
 target_link_libraries(RaphEngine2 PRIVATE assimp::assimp)
 
@@ -277,6 +387,8 @@ target_link_libraries(RaphEngine2 PRIVATE assimp::assimp)
 # Install
 # ========================
 
+# Release builds link the engine straight into the game, nothing to install
+if(NOT RAPHENGINE2_STATIC)
 
 install(TARGETS RaphEngine2
     EXPORT RaphEngine2Targets
@@ -313,5 +425,7 @@ install(FILES
     "${CMAKE_CURRENT_BINARY_DIR}/RaphEngine2ConfigVersion.cmake"
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/RaphEngine2
 )
+
+endif()
 
 # add_subdirectory(editor)

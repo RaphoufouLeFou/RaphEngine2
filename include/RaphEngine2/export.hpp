@@ -1,6 +1,8 @@
 #pragma once
 
-#ifdef _WIN32
+#if defined(RAPHENGINE_STATIC)
+#    define RAPHENGINE_API
+#elif defined(_WIN32)
 #    ifdef RAPHENGINE_EXPORTS
 #        define RAPHENGINE_API __declspec(dllexport)
 #    else

@@ -60,7 +60,7 @@ namespace raphEngine::graphics::ogl
 
     void SetHints()
     {
-        glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API);
+        // glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API);
         glfwWindowHint(GLFW_SAMPLES, 1);
         glfwWindowHint(GLFW_MAXIMIZED, GLFW_TRUE);
 

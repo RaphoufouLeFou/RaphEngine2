@@ -216,7 +216,7 @@ FetchContent_Declare(
 )
 
 # EGL only exists on Linux/Android
-if(NOT WIN32)
+if(ANDROID)
     add_compile_definitions(GLEW_EGL)
 endif()
 FetchContent_MakeAvailable(glew)
@@ -224,7 +224,7 @@ FetchContent_MakeAvailable(glew)
 raphengine2_drop_static_rc(libglew_static)
 
 target_link_libraries(RaphEngine2 PRIVATE libglew_static)
-if(NOT WIN32)
+if(ANDROID)
     target_link_libraries(RaphEngine2 PRIVATE EGL)
 endif()
 

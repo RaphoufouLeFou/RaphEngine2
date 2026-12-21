@@ -60,7 +60,9 @@ namespace raphEngine::graphics::ogl
 
     void SetHints()
     {
-        // glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API);
+#ifdef __ANDROID__
+        glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API);
+#endif
         glfwWindowHint(GLFW_SAMPLES, 1);
         glfwWindowHint(GLFW_MAXIMIZED, GLFW_TRUE);
 
@@ -199,6 +201,10 @@ namespace raphEngine::graphics::ogl
 
         glewExperimental = true; // Needed in core profile
         GLenum glewErr = glewInit();
+        
+        if (glewErr == GLEW_ERROR_NO_GLX_DISPLAY)
+            glewErr = GLEW_OK;
+
         if (glewErr != GLEW_OK)
         {
             Logger::LogError("Failed to initialize GLEW: ",

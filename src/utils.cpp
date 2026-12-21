@@ -5,6 +5,26 @@
 #include <sstream>
 #include <iomanip>
 
+#include <cstdlib>
+#include <filesystem>
+#include <stdexcept>
+#include <system_error>
+#include "project_file/project_file.hpp"
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <shlobj.h>
+#else
+#include <pwd.h>
+#include <unistd.h>
+#endif
+
 namespace raphEngine
 {
     glm::vec3 Utils::GetDirectionFromRotation(const glm::vec3& rotation)
@@ -70,4 +90,49 @@ namespace raphEngine
                     == std::tolower(static_cast<unsigned char>(b));
             });
     }
+
+    static fs::path get_base_data_path()
+    {
+    #ifdef _WIN32
+        PWSTR raw = nullptr;
+        fs::path base;
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, KF_FLAG_CREATE, nullptr, &raw)))
+            base = raw;
+        CoTaskMemFree(raw);
+        return base;
+    #else
+        const char* xdg = std::getenv("XDG_DATA_HOME");
+        if (xdg && xdg[0] == '/')
+            return fs::path(xdg);
+
+        const char* home = std::getenv("HOME");
+        if (!home || !home[0])
+        {
+            const passwd* pw = getpwuid(getuid());
+            home = pw ? pw->pw_dir : nullptr;
+        }
+        if (!home || !home[0])
+            return {};
+
+        return fs::path(home) / ".local" / "share";
+    #endif
+    }
+
+
+    fs::path Utils::get_user_folder_path()
+    {
+        fs::path base = get_base_data_path();
+        if (base.empty())
+            base = fs::current_path();
+
+        fs::path user_folder = base / Project::name;
+
+        std::error_code ec;
+        fs::create_directories(user_folder, ec);
+        if (ec)
+            throw std::runtime_error("Failed to create user folder '" + user_folder.string() + "': " + ec.message());
+
+        return user_folder;
+    }
+
 } // namespace raphEngine

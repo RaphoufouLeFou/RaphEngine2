@@ -4,10 +4,12 @@
 #define GLM_ENABLE_EXPERIMENTAL
 
 #include "export.hpp"
-
+#include <filesystem>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtx/quaternion.hpp>
+
+namespace fs = std::filesystem;
 
 namespace raphEngine
 {
@@ -30,6 +32,8 @@ namespace raphEngine
         static std::string get_uuid();
         static bool compare_uuid(const std::string& lhs,
                                  const std::string& rhs);
+
+        static fs::path get_user_folder_path();
     };
 } // namespace raphEngine
 

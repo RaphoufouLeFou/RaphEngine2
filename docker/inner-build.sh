@@ -92,8 +92,24 @@ release|windows)
     else
         cp "$out/$exe_file" "$dist/"
     fi
-    if [ -d "$game/assets" ]; then
-        cp -r "$game/assets" "$dist/assets"
+    # export.list in the game repo: one file or folder per line, relative to the game root.
+    # Without it, only assets/ is exported.
+    if [ -f "$game/export.list" ]; then
+        while IFS= read -r entry || [ -n "$entry" ]; do
+            entry="${entry%%#*}"
+            entry="${entry//$'\r'/}"
+            entry="${entry#"${entry%%[![:space:]]*}"}"
+            entry="${entry%"${entry##*[![:space:]]}"}"
+            [ -z "$entry" ] && continue
+            if [ ! -e "$game/$entry" ]; then
+                echo "export.list: $entry not found" >&2
+                exit 1
+            fi
+            mkdir -p "$dist/$(dirname "$entry")"
+            cp -R "$game/$entry" "$dist/$entry"
+        done < "$game/export.list"
+    elif [ -d "$game/assets" ]; then
+        cp -R "$game/assets" "$dist/assets"
     fi
     echo "Exported to $dist"
     ;;

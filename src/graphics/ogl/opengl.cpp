@@ -201,7 +201,7 @@ namespace raphEngine::graphics::ogl
 
         glewExperimental = true; // Needed in core profile
         GLenum glewErr = glewInit();
-        
+
         if (glewErr == GLEW_ERROR_NO_GLX_DISPLAY)
             glewErr = GLEW_OK;
 
@@ -211,7 +211,7 @@ namespace raphEngine::graphics::ogl
                              (const char*)glewGetErrorString(glewErr));
             exit(EXIT_FAILURE);
         }
-
+ 
         rmlui_renderer_.Init(window, viewport_res_x, viewport_res_y);
         glfwSetCursorPosCallback(window, inputs::rmlui_cursor_pos_callback);
         glfwSetMouseButtonCallback(window, inputs::rmlui_mouse_button_callback);
